@@ -1,172 +1,105 @@
-# Calculator API
+# FastAPI Calculator
 
-A FastAPI calculator with a browser interface, PostgreSQL persistence, JWT authentication, Alembic migrations, and Docker-based delivery.
+This [course project](docs/00-course-overview.md) gives each user a personal calculation history in PostgreSQL. Save a calculation in the browser, edit its inputs through the REST API, and refresh the dashboard to see the new result. Both interfaces use the same FastAPI routes.
 
-## Features
+## Run with Docker Compose
 
-- Registration and login with bcrypt password hashing
-- Access and refresh JWTs with separate signing secrets
-- User-scoped calculation history
-- Addition, subtraction, multiplication, division, and modulus
-- Create, list, view, update, and delete operations
-- PostgreSQL in Docker and isolated SQLite tests by default
-- Unit, integration, and Playwright end-to-end tests
-- Dependency and container vulnerability checks in CI
+Start Docker, then clone the repository and launch the app. The Git option preserves Linux line endings in the [database setup script](init-db.sh) on Windows.
 
-## Quick start with Docker
-
-Requirements: Docker Desktop or Docker Engine with Compose.
-
-```bash
+```sh
+git clone -c core.autocrlf=false https://github.com/jon314159/fastapi-calculator.git
+cd fastapi-calculator
 docker compose up --build
 ```
 
-Once the services are healthy:
+Compose starts PostgreSQL 17, runs the Alembic migrations, then starts FastAPI. When [the database check](http://localhost:8000/health/db) returns `{"status":"ok","db":"connected"}`, the app is ready.
 
-- App: <http://localhost:8000>
-- Swagger UI: <http://localhost:8000/docs>
-- ReDoc: <http://localhost:8000/redoc>
-- pgAdmin: <http://localhost:5050>
+1. [Register a local account](http://localhost:8000/register) and sign in.
+2. Choose **Division**, enter `120, 3, 4`, and select **Calculate**. The calculator divides from left to right, so `(120 / 3) / 4` gives **10**.
+3. Select **Edit** on that row, change the inputs to `120, 3, 5`, and select **Save Changes**. The same record now shows **8**.
 
-The local pgAdmin login is `admin@example.com` / `admin`. These development credentials must not be used for a public deployment.
+Stop the services with `docker compose down`. The database volume keeps your history between runs. Adding `-v` deletes the volumes and their data.
 
-Stop the stack with:
+## Try the API
 
-```bash
-docker compose down
+Open [Swagger UI](http://localhost:8000/docs), select **Authorize**, and sign in with the same username and password. Run `GET /calculations` to find the record you just edited. The API lists your newest calculations first and accepts `limit` and `offset` for pagination.
+
+To save another calculation, expand `POST /calculations`, select **Try it out**, and execute this request body.
+
+```json
+{
+  "type": "division",
+  "inputs": [120, 3, 4]
+}
 ```
 
-Add `-v` only when you intentionally want to delete the local database volumes.
+The API returns `201 Created` with a new `id` and a `result` of `10.0`. Refresh the dashboard to see both entries. If you try `[120, 0]` instead, the API returns `422` and leaves your history unchanged.
 
-## Local development
+| Task | Endpoint |
+| --- | --- |
+| Register or sign in with JSON | `POST /auth/register`, `POST /auth/login` |
+| Sign in with an OAuth2 form | `POST /auth/token` |
+| Refresh tokens or check your account | `POST /auth/refresh`, `GET /auth/me` |
+| Create or list calculations | `POST /calculations`, `GET /calculations` |
+| Read, edit inputs, or delete a record | `GET`, `PUT`, `DELETE` on `/calculations/{calc_id}` |
+| Check the app or database | `GET /health`, `GET /health/db` |
 
-Python 3.13 is used by CI and the production image.
+For other clients, send `Authorization: Bearer <access-token>` on calculation requests and `GET /auth/me`. [ReDoc](http://localhost:8000/redoc) lists the request and response fields.
 
-```bash
-python -m venv .venv
-```
+## How a calculation gets saved
 
-Activate the environment:
+- [Pydantic validation](app/schemas/calculation.py) checks for at least two finite numbers and rejects zero divisors for division and modulus.
+- [The FastAPI routes](app/main.py) take the user ID from the [authenticated account](app/auth/dependencies.py). Looking up another user's calculation by ID returns `404`.
+- [The SQLAlchemy models](app/models/calculation.py) implement addition, subtraction, multiplication, division, and modulus. Each operation has its own `get_result()` method. Editing the inputs runs that method again and updates the existing row.
 
-```bash
-# macOS or Linux
-source .venv/bin/activate
+## Develop and test locally
 
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-```
+Use Python 3.13 to match [CI](.github/workflows/test.yml). From the repository root, run `python -m venv .venv`. Activate it with `source .venv/bin/activate` on macOS or Linux, or `.\.venv\Scripts\Activate.ps1` in PowerShell.
 
-Install the development dependencies:
-
-```bash
-python -m pip install --upgrade pip
+```sh
 python -m pip install -r requirements-dev.txt
+python -m pytest tests/unit tests/integration
+python -m playwright install chromium
+python -m pytest tests/e2e --e2e
 ```
 
-Set the application configuration. PowerShell uses `$env:NAME="value"`; the example below uses POSIX shell syntax.
+The [test fixtures](tests/conftest.py) use in-memory SQLite by default and start a separate server for end-to-end tests. To test with PostgreSQL, set `TEST_DATABASE_URL` to a **disposable test database**. The fixtures drop and recreate application tables.
 
-```bash
-export DATABASE_URL="postgresql://postgres:postgres@localhost:5432/fastapi_db"
-export JWT_SECRET_KEY="replace-with-a-random-secret-at-least-32-characters"
-export JWT_REFRESH_SECRET_KEY="replace-with-another-random-secret-at-least-32-characters"
+<details>
+<summary>Run FastAPI on your host with PostgreSQL in Docker</summary>
+
+Stop the full stack first so port 8000 is free. Run `docker compose up -d db` and wait for `docker compose ps` to show a healthy database.
+
+Create a local `.env` file in the repository root. Replace both placeholders with different random values. Run `python -c "import secrets; print(secrets.token_urlsafe(32))"` twice to generate them.
+
+```dotenv
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/fastapi_db
+JWT_SECRET_KEY=<access-signing-key>
+JWT_REFRESH_SECRET_KEY=<refresh-signing-key>
 ```
 
-Apply migrations and start the server:
-
-```bash
+```sh
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
-## Tests
+Run `alembic check` to compare the models with the migrated schema. The [migrations](migrations/versions/) track database changes.
 
-Unit and integration tests use an isolated in-memory SQLite database unless `TEST_DATABASE_URL` is explicitly set. They do not fall back to `DATABASE_URL`.
+</details>
 
-```bash
-pytest tests/unit tests/integration
+<details>
+<summary>Local credentials and container builds</summary>
+
+The [Compose file](docker-compose.yml) includes development credentials. Sign in to [pgAdmin](http://localhost:5050) with `admin@example.com` and password `admin`. Use `db` as the PostgreSQL host inside pgAdmin.
+
+The app hashes passwords with bcrypt and signs access and refresh tokens with separate keys. Keep `.env` out of Git. The browser stores tokens in local storage. Before a public deployment, replace the bundled credentials and signing keys, configure `CORS_ORIGINS` for your frontend, and review browser token storage.
+
+The [GitHub Actions workflow](.github/workflows/test.yml) runs a dependency audit, checks migrations, runs tests against PostgreSQL, and scans the container with Trivy. After those checks pass on a push to `main`, the workflow publishes the image as `jonathancapalbo1/finalproject` with `latest` and commit SHA tags.
+
+To run that image on its own, set `DATABASE_URL` to a PostgreSQL address the container can reach and supply both JWT keys in a local `.env` file. The [container](Dockerfile) runs migrations before starting Uvicorn.
+
+```sh
+docker run --rm -p 8000:8000 --env-file .env jonathancapalbo1/finalproject:latest
 ```
 
-To run the same tests against PostgreSQL:
-
-```bash
-export TEST_DATABASE_URL="postgresql://postgres:postgres@localhost:5432/fastapi_test_db"
-pytest tests/unit tests/integration
-```
-
-Install Chromium and run the end-to-end suite:
-
-```bash
-playwright install chromium
-pytest tests/e2e --e2e
-```
-
-Audit the complete dependency set:
-
-```bash
-python -m pip_audit -r requirements-dev.txt
-```
-
-## API
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `POST` | `/auth/register` | Register an account |
-| `POST` | `/auth/login` | Return access and refresh tokens |
-| `POST` | `/auth/token` | OAuth2 form login |
-| `POST` | `/auth/refresh` | Exchange a refresh token for a fresh pair |
-| `GET` | `/auth/me` | Return the current database user |
-| `POST` | `/calculations` | Create a calculation |
-| `GET` | `/calculations` | List the current user's calculations |
-| `GET` | `/calculations/{id}` | View one calculation |
-| `PUT` | `/calculations/{id}` | Update a calculation's inputs |
-| `DELETE` | `/calculations/{id}` | Delete a calculation |
-| `GET` | `/health` | Process health check |
-| `GET` | `/health/db` | Database health check |
-
-Protected endpoints require `Authorization: Bearer <access-token>`. Resource queries are scoped to the authenticated user's database ID.
-
-Example calculation request:
-
-```json
-{
-  "type": "addition",
-  "inputs": [10.5, 3, 2]
-}
-```
-
-## Migrations
-
-```bash
-alembic upgrade head
-alembic downgrade -1
-alembic revision --autogenerate -m "describe the change"
-alembic check
-```
-
-The Docker Compose `migrate` service applies migrations before the development web service starts. The production image also applies pending migrations before launching Uvicorn.
-
-## Container image
-
-The CI workflow publishes successful `main` builds to:
-
-```text
-jonathancapalbo1/finalproject:latest
-jonathancapalbo1/finalproject:<git-sha>
-```
-
-For a standalone container, point `DATABASE_URL` to an accessible PostgreSQL server and supply unique JWT secrets:
-
-```bash
-docker run --rm -p 8000:8000 \
-  -e DATABASE_URL="postgresql://postgres:postgres@host.docker.internal:5432/fastapi_db" \
-  -e JWT_SECRET_KEY="replace-with-a-random-secret-at-least-32-characters" \
-  -e JWT_REFRESH_SECRET_KEY="replace-with-another-random-secret-at-least-32-characters" \
-  jonathancapalbo1/finalproject:latest
-```
-
-## Security notes
-
-- Never commit `.env` or production secrets.
-- Use separate, randomly generated access and refresh signing keys.
-- Configure `CORS_ORIGINS` for the deployed frontend rather than allowing arbitrary origins.
-- The bundled browser UI stores tokens in browser storage and is intended as a project interface. A public production frontend should use hardened cookie and CSRF controls.
+</details>
