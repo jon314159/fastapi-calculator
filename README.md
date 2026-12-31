@@ -1,6 +1,8 @@
 # FastAPI Calculator
 
-This [course project](docs/00-course-overview.md) gives each user a personal calculation history in PostgreSQL. Save a calculation in the browser, edit its inputs through the REST API, and refresh the dashboard to see the new result. Both interfaces use the same FastAPI routes.
+In this [course project](docs/00-course-overview.md), I worked with a Python REST API and a browser dashboard that share one calculation history. FastAPI handles the requests, Pydantic checks the inputs and SQLAlchemy saves the results in PostgreSQL.
+
+The example below follows a division calculation from **10** to **8**. You can check that the result changes while the record ID stays the same. To follow the code without starting the app, see the [request handlers](app/main.py), [input rules](app/schemas/calculation.py) and [tests for creating and editing calculations](tests/e2e/test_fastapi_calculator.py).
 
 ## Run with Docker Compose
 
@@ -18,8 +20,6 @@ Compose starts PostgreSQL 17, runs the Alembic migrations, then starts FastAPI. 
 2. Choose **Division**, enter `120, 3, 4`, and select **Calculate**. The calculator divides from left to right, so `(120 / 3) / 4` gives **10**.
 3. Select **Edit** on that row, change the inputs to `120, 3, 5`, and select **Save Changes**. The same record now shows **8**.
 
-Stop the services with `docker compose down`. The database volume keeps your history between runs. Adding `-v` deletes the volumes and their data.
-
 ## Try the API
 
 Open [Swagger UI](http://localhost:8000/docs), select **Authorize**, and sign in with the same username and password. Run `GET /calculations` to find the record you just edited. The API lists your newest calculations first and accepts `limit` and `offset` for pagination.
@@ -33,7 +33,23 @@ To save another calculation, expand `POST /calculations`, select **Try it out**,
 }
 ```
 
-The API returns `201 Created` with a new `id` and a `result` of `10.0`. Refresh the dashboard to see both entries. If you try `[120, 0]` instead, the API returns `422` and leaves your history unchanged.
+The API returns `201 Created` with a new `id` and a `result` of `10.0`. Refresh the dashboard to see both entries.
+
+### Check an update against the dashboard
+
+Copy the new `id` into the `calc_id` field for `PUT /calculations/{calc_id}`. Send only the revised inputs.
+
+```json
+{
+  "inputs": [120, 3, 5]
+}
+```
+
+The response should keep the same `id` and return `8.0`. Use `GET /calculations/{calc_id}` to check the saved value, then refresh the dashboard. Both division entries should now show 8. An edit should leave the number of rows unchanged.
+
+For a validation check, repeat the original **POST** with `[120, 0]` as the division inputs. Expect `422` and no new row. The [schema tests](tests/integration/test_calculation_schema.py) cover zero divisors and invalid numbers.
+
+### API reference
 
 | Task | Endpoint |
 | --- | --- |
@@ -45,6 +61,8 @@ The API returns `201 Created` with a new `id` and a `result` of `10.0`. Refresh 
 | Check the app or database | `GET /health`, `GET /health/db` |
 
 For other clients, send `Authorization: Bearer <access-token>` on calculation requests and `GET /auth/me`. [ReDoc](http://localhost:8000/redoc) lists the request and response fields.
+
+When you finish the walkthrough, stop the services with `docker compose down`. The database volume keeps your history between runs. Adding `-v` deletes the volumes and their data.
 
 ## How a calculation gets saved
 
@@ -94,7 +112,7 @@ The [Compose file](docker-compose.yml) includes development credentials. Sign in
 
 The app hashes passwords with bcrypt and signs access and refresh tokens with separate keys. Keep `.env` out of Git. The browser stores tokens in local storage. Before a public deployment, replace the bundled credentials and signing keys, configure `CORS_ORIGINS` for your frontend, and review browser token storage.
 
-The [GitHub Actions workflow](.github/workflows/test.yml) runs a dependency audit, checks migrations, runs tests against PostgreSQL, and scans the container with Trivy. After those checks pass on a push to `main`, the workflow publishes the image as `jonathancapalbo1/finalproject` with `latest` and commit SHA tags.
+The [GitHub Actions workflow](.github/workflows/test.yml) runs a dependency audit, checks migrations, runs pytest against PostgreSQL and scans the container with Trivy. A successful run on a push to `main` publishes the image as `jonathancapalbo1/finalproject` with `latest` and commit SHA tags. Check the [workflow history](https://github.com/jon314159/fastapi-calculator/actions/workflows/test.yml) for the last successful publication before choosing a tag.
 
 To run that image on its own, set `DATABASE_URL` to a PostgreSQL address the container can reach and supply both JWT keys in a local `.env` file. The [container](Dockerfile) runs migrations before starting Uvicorn.
 
