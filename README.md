@@ -76,7 +76,7 @@ Use Python 3.13 to match [CI](.github/workflows/test.yml). From the repository r
 
 ```sh
 python -m pip install -r requirements-dev.txt
-python -m pytest tests/unit tests/integration
+python -m pytest tests/unit tests/integration --run-slow
 python -m playwright install chromium
 python -m pytest tests/e2e --e2e
 ```
